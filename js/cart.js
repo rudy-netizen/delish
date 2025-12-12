@@ -1,83 +1,125 @@
-;(function(){
-  var key = 'restaurant_cart_v1';
-  function load(){
-    try { return JSON.parse(localStorage.getItem(key)||'[]'); } catch(e){ return [] }
-  }
-  function save(items){ localStorage.setItem(key, JSON.stringify(items)); }
-  function uniqueKey(item){
-    var base = item.base_variant? item.base_variant.id : '0';
-    var add = (item.additional_variants||[]).map(function(v){return v.id}).sort().join('-');
-    return item.id+':'+base+':'+add;
-  }
-  function recalc(){
-    var items = load();
-    var total = 0;
-    items.forEach(function(it){
-      var delta = 0;
-      if (it.base_variant) delta += parseFloat(it.base_variant.delta||0);
-      (it.additional_variants||[]).forEach(function(v){ delta += parseFloat(v.delta||0); });
-      total += (parseFloat(it.base_price)+delta) * it.quantity;
-    });
-    return {items: items, total: total};
-  }
-  function render(){
-    var r = recalc();
-    var items = r.items;
-    var total = r.total;
-    var badge = document.getElementById('cartBadge');
-    if (badge) badge.textContent = items.length;
-    var counts = {};
-    items.forEach(function(it){ counts[it.id] = (counts[it.id]||0) + it.quantity; });
-    Object.keys(counts).forEach(function(id){ var el = document.getElementById('inCart-'+id); if (el) el.textContent = 'In Cart: '+counts[id]; });
-    var list = document.getElementById('cartItems');
-    if (!list) return;
-    list.innerHTML='';
-    items.forEach(function(it, idx){
-      var delta = 0;
-      if (it.base_variant) delta += parseFloat(it.base_variant.delta||0);
-      (it.additional_variants||[]).forEach(function(v){ delta += parseFloat(v.delta||0); });
-      var unit = parseFloat(it.base_price)+delta;
-      var line = unit * it.quantity;
-      var wrap = document.createElement('div');
-      wrap.className = 'cart-item';
-      var left = document.createElement('div');
-      left.innerHTML = '<strong>'+it.name+'</strong><br>'+(it.base_variant? it.base_variant.label : '')+' '+(it.additional_variants&&it.additional_variants.length? it.additional_variants.map(function(v){return v.label}).join(', ') : '');
-      var right = document.createElement('div');
-      var qtyInput = document.createElement('input');
-      qtyInput.type='number'; qtyInput.min='1'; qtyInput.value=it.quantity; qtyInput.style.width='60px'; qtyInput.onchange=function(){ updateQuantity(idx, parseInt(qtyInput.value||'1')); };
-      var rm = document.createElement('button'); rm.className='btn btn-xs btn-danger'; rm.textContent='Remove'; rm.onclick=function(){ remove(idx); };
-      right.innerHTML = 'Rp '+Math.round(line).toLocaleString('id-ID');
-      right.appendChild(document.createElement('br'));
-      right.appendChild(qtyInput);
-      right.appendChild(document.createTextNode(' '));
-      right.appendChild(rm);
-      wrap.appendChild(left);
-      wrap.appendChild(right);
-      list.appendChild(wrap);
-    });
-    var totalEl = document.getElementById('cartTotal');
-    if (totalEl) totalEl.textContent = 'Total: Rp '+Math.round(total).toLocaleString('id-ID');
-  }
-  function add(item){
-    var items = load();
-    var keyu = uniqueKey(item);
-    var found = items.findIndex(function(it){ return uniqueKey(it)===keyu; });
-    if (found>=0) { items[found].quantity += item.quantity; }
-    else { items.push(item); }
-    save(items);
-    render();
-  }
-  function updateQuantity(idx, qty){
-    var items = load();
-    if (items[idx]) { items[idx].quantity = Math.max(1, qty||1); save(items); render(); }
-  }
-  function remove(idx){
-    var items = load();
-    items.splice(idx,1); save(items); render();
-  }
-  function clear(){ save([]); render(); }
-  function get(){ return load(); }
-  function total(){ return recalc().total; }
-  window.Cart = { add: add, get: get, total: total, render: render, clear: clear };
-  document.addEventListener('DOMContentLoaded', render);
+// Simple Cart implementation
+(function() {
+    window.Cart = {
+        _items: [],
+
+        init: function() {
+            var storedCart = localStorage.getItem('cart');
+            if (storedCart) {
+                this._items = JSON.parse(storedCart);
+            }
+            this.render();
+        },
+
+        add: function(item) {
+            // Check if item with same base and variants already exists
+            var existingItem = this._items.find(function(i) {
+                return i.id === item.id &&
+                       (i.base_variant ? i.base_variant.id : null) === (item.base_variant ? item.base_variant.id : null) &&
+                       JSON.stringify(i.additional_variants) === JSON.stringify(item.additional_variants);
+            });
+
+            if (existingItem) {
+                existingItem.quantity += item.quantity;
+            } else {
+                this._items.push(item);
+            }
+
+            this.save();
+            this.render();
+        },
+
+        remove: function(index) {
+            this._items.splice(index, 1);
+            this.save();
+            this.render();
+        },
+
+        updateQuantity: function(index, quantity) {
+            if (quantity > 0) {
+                this._items[index].quantity = quantity;
+            } else {
+                this.remove(index);
+            }
+            this.save();
+            this.render();
+        },
+
+        get: function() {
+            return this._items;
+        },
+
+        total: function() {
+            return this._items.reduce(function(sum, item) {
+                var itemTotal = item.base_price;
+                if (item.base_variant) {
+                    itemTotal += item.base_variant.delta;
+                }
+                item.additional_variants.forEach(function(v) {
+                    itemTotal += v.delta;
+                });
+                return sum + (itemTotal * item.quantity);
+            }, 0);
+        },
+
+        save: function() {
+            localStorage.setItem('cart', JSON.stringify(this._items));
+        },
+
+        render: function() {
+            var cartItemsContainer = $('#cartItems');
+            cartItemsContainer.empty();
+            var total = 0;
+
+            this._items.forEach(function(item, index) {
+                var itemTotal = item.base_price;
+                var details = item.name;
+
+                if (item.base_variant) {
+                    itemTotal += item.base_variant.delta;
+                    details += ' (' + item.base_variant.label + ')';
+                }
+
+                item.additional_variants.forEach(function(v) {
+                    itemTotal += v.delta;
+                });
+
+                var lineTotal = itemTotal * item.quantity;
+                total += lineTotal;
+
+                var itemElement = $(
+                    '<div class="cart-item">' +
+                        '<div>' +
+                            '<strong>' + details + '</strong><br>' +
+                            '<small>' + item.quantity + ' x ' + formatCurrency(itemTotal) + '</small>' +
+                        '</div>' +
+                        '<div>' +
+                            '<span>' + formatCurrency(lineTotal) + '</span>' +
+                            '<button class="btn btn-xs btn-danger" onclick="Cart.remove(' + index + ')">&times;</button>' +
+                        '</div>' +
+                    '</div>'
+                );
+                cartItemsContainer.append(itemElement);
+            });
+
+            $('#cartTotal').html('<strong>Total: ' + formatCurrency(total) + '</strong>');
+            $('#cartBadge').text(this._items.length);
+
+            // Update in-cart labels on the main page
+            $('.label-info[id^="inCart-"]').text('In Cart: 0'); // Reset all
+            this._items.forEach(function(item) {
+                var inCartLabel = $('#inCart-' + item.id);
+                var currentQty = parseInt(inCartLabel.text().replace('In Cart: ', '')) || 0;
+                inCartLabel.text('In Cart: ' + (currentQty + item.quantity));
+            });
+        }
+    };
+
+    function formatCurrency(amount) {
+        return 'Rp ' + parseFloat(amount).toFixed(0).replace(/(\d)(?=(\d{3})+(?!\d))/g, '$1.');
+    }
+
+    window.formatCurrency = formatCurrency;
+    window.Cart.init();
+
 })();
